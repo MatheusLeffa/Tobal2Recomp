@@ -38,6 +38,9 @@
       ],
       "new": {
         "launcher/skip_launcher": "false",
+        "mods/lang": "\"en\"",
+        "mods/unlock": "\"off\"",
+        "mods/skip_intro": "false",
         "video/fullscreen": "0",
         "video/vsync": "\"on\""
       }
@@ -47,13 +50,46 @@
     {
       "id": "home",
       "label": "Start screen",
-      "help": "Tobal 2's own start screen, where you pick the language (English or Japanese), the characters and the controllers. Skip it to go straight into the game with the choices you made there last time.",
+      "help": "Tobal 2's own start screen, where you can also configure controllers and mods. Skip it to go straight into the game.",
       "in": "main",
       "choices": [
         { "label": "Show", "set": { "launcher/skip_launcher": "false" } },
         { "label": "Skip", "set": { "launcher/skip_launcher": "true" } }
       ],
       "defaults": { "launcher/skip_launcher": "false" }
+    },
+    {
+      "id": "language",
+      "label": "Language",
+      "help": "Text language used in menus, Quest mode and dialogue.",
+      "in": "main",
+      "choices": [
+        { "label": "English", "set": { "mods/lang": "\"en\"" } },
+        { "label": "Japanese (original)", "set": { "mods/lang": "\"ja\"" } }
+      ],
+      "defaults": { "mods/lang": "\"en\"" }
+    },
+    {
+      "id": "characters",
+      "label": "Characters",
+      "help": "All unlocked makes every fighter, secret ones and the 184 Quest monsters available from the start without changing your save.",
+      "in": "main",
+      "choices": [
+        { "label": "Original", "set": { "mods/unlock": "\"off\"" } },
+        { "label": "All unlocked", "set": { "mods/unlock": "\"on\"" } }
+      ],
+      "defaults": { "mods/unlock": "\"off\"" }
+    },
+    {
+      "id": "skip_intro",
+      "label": "Skip intro",
+      "help": "Skip the Squaresoft banner and opening sequence, going straight to the main menu.",
+      "in": "main",
+      "choices": [
+        { "label": "Off", "set": { "mods/skip_intro": "false" } },
+        { "label": "On", "set": { "mods/skip_intro": "true" } }
+      ],
+      "defaults": { "mods/skip_intro": "false" }
     },
     {
       "id": "fullscreen",

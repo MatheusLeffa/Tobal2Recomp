@@ -1,0 +1,370 @@
+From 88baf08e7071eb3c15f149060c45a08f4a047a95 Mon Sep 17 00:00:00 2001
+From: Matt <83082324+MatheusLeffa@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 10:36:58 -0300
+Subject: [PATCH] mods: sync hidden title settings with settings.toml [mods]
+
+---
+ recompiler/src/config_loader.cpp |  36 +++++
+ runtime/src/main.cpp             |   2 +
+ runtime/src/mod_packages.cpp     | 241 ++++++++++++++++++++++++++++++-
+ 3 files changed, 277 insertions(+), 2 deletions(-)
+
+diff --git a/recompiler/src/config_loader.cpp b/recompiler/src/config_loader.cpp
+index 19c94b17..1aca1e8b 100644
+--- a/recompiler/src/config_loader.cpp
++++ b/recompiler/src/config_loader.cpp
+@@ -7,6 +7,7 @@
+ #include <cctype>
+ #include <cstdio>
+ #include <fstream>
++#include <map>
+ #include <sstream>
+ #include <set>
+ #include <cstdint>
+@@ -3526,6 +3527,36 @@ bool save_user_settings(const fs::path& path, const UserSettings& s) {
+     if (!path.parent_path().empty())
+         fs::create_directories(path.parent_path(), ec);  // best-effort
+ 
++    // Preserve any [mods] section written by an external frontend
++    // (e.g. RecompLauncher's recomplauncher.json) or synced from mods/state.toml.
++    std::map<std::string, std::string> preserved_mods;
++    if (!path.empty() && fs::exists(path, ec)) {
++        try {
++            const toml::value existing = toml::parse(path.string());
++            if (existing.contains("mods")) {
++                const toml::value& mods = toml::find(existing, "mods");
++                if (mods.is_table()) {
++                    for (const auto& [k, v] : mods.as_table()) {
++                        if (v.is_boolean()) {
++                            preserved_mods[k] = toml::get<bool>(v) ? "true" : "false";
++                        } else if (v.is_integer()) {
++                            preserved_mods[k] = std::to_string(toml::get<int64_t>(v));
++                        } else if (v.is_string()) {
++                            std::string q = "\"";
++                            for (char ch : toml::get<std::string>(v)) {
++                                if (ch == '\\' || ch == '"') q.push_back('\\');
++                                q.push_back(ch);
++                            }
++                            q.push_back('"');
++                            preserved_mods[k] = std::move(q);
++                        }
++                    }
++                }
++            }
++        } catch (const std::exception&) {
++        }
++    }
++
+     std::ofstream f(path, std::ios::trunc);
+     if (!f.is_open()) return false;
+ 
+@@ -3693,6 +3724,11 @@ bool save_user_settings(const fs::path& path, const UserSettings& s) {
+         if (s.has_parappa_timing_extra_late)
+             f << "extra_late = " << s.parappa_timing_extra_late << "\n";
+     }
++    if (!preserved_mods.empty()) {
++        f << "\n[mods]\n";
++        for (const auto& [k, lit] : preserved_mods)
++            f << k << " = " << lit << "\n";
++    }
+ 
+     return f.good();
+ }
+diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
+index bc19de01..ca9d6129 100644
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -20187,6 +20187,7 @@ int main(int argc, char** argv) {
+                     PSXRecompV4::UserSettings save = seed;
+                     (void)PSXRecompV4::save_user_settings(
+                         exe_dir_from_argv(argv[0]) / "settings.toml", save);
++                    (void)psx_mod_save_selection();
+                 }
+                 std::fprintf(stdout, "psxrecomp: launcher closed; exiting.\n");
+                 if (overlay_init_thread.joinable())
+@@ -20351,6 +20352,7 @@ int main(int argc, char** argv) {
+                     PSXRecompV4::UserSettings save = seed;
+                     (void)PSXRecompV4::save_user_settings(
+                         exe_dir_from_argv(argv[0]) / "settings.toml", save);
++                    (void)psx_mod_save_selection();
+                 }
+             }
+         }
+diff --git a/runtime/src/mod_packages.cpp b/runtime/src/mod_packages.cpp
+index e294b133..2f2ba7ec 100644
+--- a/runtime/src/mod_packages.cpp
++++ b/runtime/src/mod_packages.cpp
+@@ -3003,12 +3003,123 @@ bool ModPackageManager::set_quick_visible(const std::string& package,
+     return false;
+ }
+ 
++namespace {
++
++bool is_title_targeted_package(const ModPackage& pkg) {
++    if (pkg.targets.empty()) return false;
++    for (const auto& t : pkg.targets) {
++        if (!t.game_id.empty() && t.game_id != "*") return true;
++    }
++    return false;
++}
++
++bool feature_has_options(const ModPackage& pkg, const std::string& feature_id) {
++    for (const auto& opt : pkg.options) {
++        if (opt.feature_id == feature_id) return true;
++    }
++    return false;
++}
++
++void upsert_settings_mods_section(
++    const fs::path& settings_path,
++    const std::map<std::string, std::string>& entries) {
++    if (entries.empty()) return;
++    std::string text;
++    {
++        std::ifstream in(settings_path, std::ios::binary);
++        if (!in) return;
++        std::ostringstream ss;
++        ss << in.rdbuf();
++        text = ss.str();
++    }
++
++    auto is_section_header = [](const std::string& line, std::string* name_out) {
++        const size_t first = line.find_first_not_of(" \t");
++        if (first == std::string::npos || line[first] != '[') return false;
++        if (first + 1 < line.size() && line[first + 1] == '[') return false;
++        const size_t close = line.find(']', first + 1);
++        if (close == std::string::npos) return false;
++        if (name_out) {
++            std::string raw = line.substr(first + 1, close - first - 1);
++            const size_t a = raw.find_first_not_of(" \t");
++            const size_t b = raw.find_last_not_of(" \t");
++            *name_out = (a == std::string::npos) ? "" : raw.substr(a, b - a + 1);
++        }
++        return true;
++    };
++
++    std::vector<std::string> lines;
++    {
++        std::istringstream ls(text);
++        std::string line;
++        while (std::getline(ls, line)) {
++            if (!line.empty() && line.back() == '\r') line.pop_back();
++            lines.push_back(std::move(line));
++        }
++    }
++
++    int mod_start = -1;
++    int mod_end = (int)lines.size();
++    for (int i = 0; i < (int)lines.size(); ++i) {
++        std::string sec;
++        if (is_section_header(lines[i], &sec) && sec == "mods") {
++            mod_start = i;
++            for (int j = i + 1; j < (int)lines.size(); ++j) {
++                if (is_section_header(lines[j], nullptr)) {
++                    mod_end = j;
++                    break;
++                }
++            }
++            break;
++        }
++    }
++
++    std::vector<std::string> block;
++    block.push_back("[mods]");
++    for (const auto& [k, lit] : entries)
++        block.push_back(k + " = " + lit);
++
++    std::vector<std::string> out_lines;
++    if (mod_start < 0) {
++        out_lines = std::move(lines);
++        while (!out_lines.empty() && out_lines.back().empty())
++            out_lines.pop_back();
++        if (!out_lines.empty()) out_lines.push_back("");
++        for (auto& b : block) out_lines.push_back(std::move(b));
++    } else {
++        for (int i = 0; i < mod_start; ++i)
++            out_lines.push_back(lines[i]);
++        for (auto& b : block) out_lines.push_back(std::move(b));
++        if (mod_end < (int)lines.size()) out_lines.push_back("");
++        for (int i = mod_end; i < (int)lines.size(); ++i)
++            out_lines.push_back(lines[i]);
++    }
++
++    const fs::path temp = settings_path.string() + ".tmp";
++    {
++        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
++        if (!out) return;
++        for (const auto& l : out_lines) out << l << "\n";
++        out.close();
++        if (!out) return;
++    }
++    std::error_code ec;
++    fs::rename(temp, settings_path, ec);
++    if (ec) {
++        fs::remove(settings_path, ec);
++        ec.clear();
++        fs::rename(temp, settings_path, ec);
++    }
++}
++
++}  // namespace
++
+ bool ModPackageManager::load_state(std::string* error) {
+     selections_.clear();
+     quick_visibility_.clear();
+     sources_.clear();
+     const fs::path path = root_ / "state.toml";
+-    if (!fs::exists(path)) return true;
++    if (fs::exists(path)) {
+     try {
+         const toml::value cfg = toml::parse(path.string());
+         const int64_t version = toml::find<int64_t>(cfg, "format_version");
+@@ -3091,11 +3202,85 @@ bool ModPackageManager::load_state(std::string* error) {
+                     std::move(feature);
+             }
+         }
+-        return true;
+     } catch (const std::exception& ex) {
+         set_error(error, path.string() + ": " + ex.what());
+         return false;
+     }
++    }
++
++    // Apply any [mods] overrides written to ../settings.toml by an external
++    // launcher (e.g. RecompLauncher's recomplauncher.json), keeping state.toml
++    // in sync when external values differ.
++    std::error_code settings_ec;
++    const fs::path settings_path =
++        root_.empty() ? fs::path{} : (root_.parent_path() / "settings.toml");
++    if (!settings_path.empty() && fs::exists(settings_path, settings_ec)) {
++        bool changed_from_settings = false;
++        try {
++            const toml::value sdoc = toml::parse(settings_path.string());
++            if (sdoc.contains("mods")) {
++                const toml::value& mods = toml::find(sdoc, "mods");
++                if (mods.is_table()) {
++                    for (const auto& [key, val] : mods.as_table()) {
++                        for (const auto& [pkg_id, versions] : packages_) {
++                            (void)versions;
++                            const ModPackage* pkg = selected_package(pkg_id);
++                            if (!pkg || !is_title_targeted_package(*pkg)) continue;
++                            for (const auto& feat : pkg->features) {
++                                if (feat.legacy || !feat.hidden) continue;
++                                if (feature_has_options(*pkg, feat.id)) {
++                                    for (const auto& opt : pkg->options) {
++                                        if (opt.feature_id != feat.id || opt.id != key)
++                                            continue;
++                                        std::string str_val;
++                                        if (val.is_string())
++                                            str_val = toml::get<std::string>(val);
++                                        else if (val.is_boolean())
++                                            str_val = toml::get<bool>(val) ? "true" : "false";
++                                        else if (val.is_integer())
++                                            str_val = std::to_string(toml::get<int64_t>(val));
++                                        else
++                                            continue;
++                                        if (feature_option_value(pkg_id, feat.id, opt.id) !=
++                                                str_val &&
++                                            set_feature_option(pkg_id, feat.id, opt.id,
++                                                               str_val, nullptr)) {
++                                            changed_from_settings = true;
++                                        }
++                                    }
++                                } else if (feat.id == key) {
++                                    bool bool_val = false;
++                                    if (val.is_boolean()) {
++                                        bool_val = toml::get<bool>(val);
++                                    } else if (val.is_string()) {
++                                        const std::string s = toml::get<std::string>(val);
++                                        if (s == "true" || s == "on" || s == "1")
++                                            bool_val = true;
++                                        else if (s == "false" || s == "off" || s == "0")
++                                            bool_val = false;
++                                        else
++                                            continue;
++                                    } else {
++                                        continue;
++                                    }
++                                    if (feature_enabled(pkg_id, feat.id) != bool_val &&
++                                        set_feature_enabled(pkg_id, feat.id, bool_val,
++                                                            nullptr)) {
++                                        changed_from_settings = true;
++                                    }
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        } catch (const std::exception&) {
++        }
++        if (changed_from_settings) {
++            (void)save_state(nullptr);
++        }
++    }
++    return true;
+ }
+ 
+ bool ModPackageManager::save_state(std::string* error) const {
+@@ -3182,6 +3367,58 @@ bool ModPackageManager::save_state(std::string* error) const {
+         set_error(error, "cannot publish state: " + ec.message());
+         return false;
+     }
++
++    // Mirror hidden title settings (e.g. Language, Characters, Skip intro) to
++    // ../settings.toml [mods] when settings.toml exists, so external frontends
++    // such as RecompLauncher always display the player's latest choice.
++    std::error_code settings_ec;
++    const fs::path settings_path =
++        root_.empty() ? fs::path{} : (root_.parent_path() / "settings.toml");
++    if (!settings_path.empty() && fs::exists(settings_path, settings_ec)) {
++        std::map<std::string, std::string> mod_entries;
++        try {
++            const toml::value existing = toml::parse(settings_path.string());
++            if (existing.contains("mods")) {
++                const toml::value& mods = toml::find(existing, "mods");
++                if (mods.is_table()) {
++                    for (const auto& [k, v] : mods.as_table()) {
++                        if (v.is_boolean())
++                            mod_entries[k] = toml::get<bool>(v) ? "true" : "false";
++                        else if (v.is_integer())
++                            mod_entries[k] = std::to_string(toml::get<int64_t>(v));
++                        else if (v.is_string())
++                            mod_entries[k] = quote_toml(toml::get<std::string>(v));
++                    }
++                }
++            }
++        } catch (const std::exception&) {
++        }
++        for (const auto& [pkg_id, versions] : packages_) {
++            (void)versions;
++            const ModPackage* pkg = selected_package(pkg_id);
++            if (!pkg || !is_title_targeted_package(*pkg)) continue;
++            for (const auto& feat : pkg->features) {
++                if (feat.legacy || !feat.hidden) continue;
++                if (feature_has_options(*pkg, feat.id)) {
++                    for (const auto& opt : pkg->options) {
++                        if (opt.feature_id != feat.id) continue;
++                        const std::string cur =
++                            feature_option_value(pkg_id, feat.id, opt.id);
++                        if (opt.type == ModOptionType::Boolean)
++                            mod_entries[opt.id] = (cur == "true") ? "true" : "false";
++                        else if (opt.type == ModOptionType::Integer)
++                            mod_entries[opt.id] = cur;
++                        else
++                            mod_entries[opt.id] = quote_toml(cur);
++                    }
++                } else {
++                    mod_entries[feat.id] =
++                        feature_enabled(pkg_id, feat.id) ? "true" : "false";
++                }
++            }
++        }
++        upsert_settings_mods_section(settings_path, mod_entries);
++    }
+     return true;
+ }
+ 
+-- 
+2.52.0.windows.1
+
