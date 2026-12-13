@@ -206,7 +206,11 @@ jobs:
         run: |
           set -euo pipefail
           ZIP="$(ls dist/tobal2-*-${{ matrix.artifact }}.zip)"
-          unzip -Z1 "${ZIP}" > kit-files.txt
+          if command -v unzip >/dev/null 2>&1; then
+            unzip -Z1 "${ZIP}" > kit-files.txt
+          else
+            python -c "import sys, zipfile; print('\n'.join(zipfile.ZipFile(sys.argv[1]).namelist()))" "${ZIP}" > kit-files.txt
+          fi
           echo "$(wc -l < kit-files.txt) files in ${ZIP}"
           # Forbidden: disc images, any .bin except the free OpenBIOS image
           # (retail BIOS dumps are .bin), anything named after the game's
