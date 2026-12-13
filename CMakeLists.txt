@@ -61,6 +61,7 @@ psxrecomp_add_game_runtime(psx-runtime
 # Title plugins (trusted C mods selected by mods/preloaded manifests). They only
 # use the mod API, so they build in the setup host too.
 target_sources(psx-runtime PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/pause_menu.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/unlock_characters.c")
 if(WIN32)
     target_link_libraries(psx-runtime PRIVATE user32)
