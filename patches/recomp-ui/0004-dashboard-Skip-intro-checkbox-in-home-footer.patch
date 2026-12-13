@@ -1,0 +1,44 @@
+From 889bf77de2d80b842f96a8c6959cf7ada80a1c3e Mon Sep 17 00:00:00 2001
+From: Matt <83082324+MatheusLeffa@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 23:35:40 -0300
+Subject: [PATCH] dashboard: Skip intro checkbox in home footer
+
+---
+ src/common/backends/imgui/launcher_imgui.cpp | 21 ++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/src/common/backends/imgui/launcher_imgui.cpp b/src/common/backends/imgui/launcher_imgui.cpp
+index 5203565..1f0c6d0 100644
+--- a/src/common/backends/imgui/launcher_imgui.cpp
++++ b/src/common/backends/imgui/launcher_imgui.cpp
+@@ -13250,6 +13250,27 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
+         ImGui::SetCursorScreenPos(ImVec2(origin.x, cta_y + (play_h - ImGui::GetFrameHeight()) * 0.5f));
+         if (ImGui::Checkbox(ui_text("Skip launcher on boot"), &skip))
+             launcher_model_request_skip_toggle(m);
++        const auto* mods = m->mods;
++        if (mods && mods->feature_count && mods->feature_get && mods->feature_enable) {
++            const int n = mods->feature_count(mods->ctx);
++            for (int i = 0; i < n; ++i) {
++                RecompLauncherCModFeature f{};
++                if (mods->feature_get(mods->ctx, i, &f) &&
++                    std::strcmp(f.id, "skip_intro") == 0) {
++                    bool skip_intro = f.enabled != 0;
++                    ImGui::SameLine(0, px(18.0f));
++                    ImGui::BeginDisabled(!launcher_model_can_open_mods(m));
++                    if (ImGui::Checkbox(ui_text(f.name[0] ? f.name : "Skip intro"), &skip_intro)) {
++                        if (!mods->feature_enable(mods->ctx, f.package_id, f.id, skip_intro ? 1 : 0))
++                            mod_note_error(m);
++                    }
++                    ImGui::EndDisabled();
++                    if (m->in_session && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
++                        ImGui::SetTooltip("Close the game before changing this setting.");
++                    break;
++                }
++            }
++        }
+     } else if (m->view == LNG_VIEW_SETTINGS &&
+                launcher_model_can_restore_defaults(m)) {
+         ImGui::SetCursorScreenPos(
+-- 
+2.52.0.windows.1
+
