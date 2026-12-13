@@ -238,6 +238,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: kits
@@ -249,7 +251,16 @@ jobs:
         run: |
           set -euo pipefail
           ls -la kits
-          cat > notes.md <<'EOF'
+          PREV_TAG="$(git describe --tags --abbrev=0 "${GITHUB_SHA}^" --match 'v*' 2>/dev/null || true)"
+          CHANGES=""
+          if [[ -n "${PREV_TAG}" ]]; then
+            CHANGES="$(git log "${PREV_TAG}..${GITHUB_SHA}" --reverse --no-merges --pretty=tformat:'- %s' | grep -vE '^- (Release|CI|Chore|Docs):' || true)"
+          fi
+          : > notes.md
+          if [[ -n "${CHANGES}" ]]; then
+            printf "## What's new (since %s)\n\n%s\n\n---\n\n" "${PREV_TAG}" "${CHANGES}" >> notes.md
+          fi
+          cat >> notes.md <<'EOF'
           Setup kits for **Tobal 2 Recompiled**: one per system. No game data is
           included -- you need your own Tobal 2 (Japan) disc, SLPM-86033, as
           BIN/CUE.
