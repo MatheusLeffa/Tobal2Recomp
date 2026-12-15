@@ -58,15 +58,16 @@ psxrecomp_add_game_runtime(psx-runtime
     CODEGEN_SETUP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/codegen_setup.c"
 )
 
-# Title plugins (trusted C mods selected by mods/preloaded manifests). They only
-# use the mod API, so they build in the setup host too.
+# Title plugins (trusted C mods selected by mods/preloaded manifests) and
+# in-game ESC overlay menu (PsxMenuProvider). They build in the setup host too.
 target_sources(psx-runtime PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/esc_menu.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/pause_menu.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/skip_intro.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/title_exit.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/unlock_characters.c")
 if(WIN32)
-    target_link_libraries(psx-runtime PRIVATE user32)
+    target_link_libraries(psx-runtime PRIVATE user32 shell32)
 endif()
 
 # Launcher cover art. No artwork ships with this project (it belongs to Square
